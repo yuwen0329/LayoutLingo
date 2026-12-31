@@ -10,6 +10,8 @@ import ctranslate2
 import sentencepiece
 from opencc import OpenCC
 
+from cjk_text import clean_cjk_text
+
 MODEL_ROOT = Path(__file__).resolve().parent / "models"
 LANGUAGES = {"zh-TW":"繁體中文", "en":"英文", "ja":"日文", "ko":"韓文",
              "zh-CN":"簡體中文", "fr":"法文", "de":"德文", "es":"西班牙文"}
@@ -182,4 +184,7 @@ def translate(texts, source, target, progress=lambda value: None):
         phrases = _step(pair, phrases, lambda fraction: progress((index + fraction) / len(path)))
     phrases = [_typography(s, target) for s in phrases]
     progress(1)
-    return source, ["".join(phrases[item] if isinstance(item, int) else item for item in line) for line in lines]
+    output = ["".join(phrases[item] if isinstance(item, int) else item for item in line) for line in lines]
+    if target in _CHINESE:
+        output = [clean_cjk_text(line) for line in output]
+    return source, output

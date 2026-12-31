@@ -12,6 +12,8 @@ from threading import RLock
 
 import pymupdf as pdf
 
+from pdf_typography import compose_columns, fixed_notation, wrap as _wrap
+
 
 # MuPDF does not support concurrent use from request-handler threads.
 _LOCK = RLock()
@@ -134,10 +136,48 @@ def _blocks(page):
                      style["size"], color, style["flags"], direction)
 
 
+def _reading_blocks(page):
+    """Rejoin a justified line split into individual words by a PDF extractor."""
+    blocks = list(_blocks(page))
+    index = 0
+    while index < len(blocks):
+        first = blocks[index]
+        end = index
+        gap = None
+        while end < len(blocks):
+            word = blocks[end]
+            if (word.direction != (1, 0) or len(word.lines) != 1 or word.flags != first.flags
+                    or word.color != first.color or abs(word.size - first.size) > .1
+                    or abs(word.box.y0 - first.box.y0) > .45
+                    or not re.fullmatch(r"[A-Za-z]+[,.:;]?", word.text)):
+                break
+            if end > index:
+                space = word.box.x0 - blocks[end - 1].box.x1
+                if not .25 * first.size < space < 1.3 * first.size:
+                    break
+                if gap is not None and abs(space - gap) > .13 * first.size:
+                    break
+                gap = space
+            end += 1
+        if end - index >= 5:
+            group = blocks[index:end]
+            # Function words and regular spacing separate a sentence from
+            # an arbitrary sequence of adjacent table cells.
+            if sum(b.text in {"the", "an", "a", "this", "of", "in", "to", "and", "on", "for"}
+                   for b in group) >= 2:
+                region = first.box | group[-1].box
+                yield _Block(" ".join(b.text for b in group), region, [region],
+                             first.size, first.color, first.flags, first.direction)
+                index = end
+                continue
+        yield first
+        index += 1
+
+
 def _aligned_blocks(page):
     # PDF text has coordinates rather than an alignment property. Repeated
     # edges reveal right-aligned numeric columns and centred table headings.
-    blocks = list(_blocks(page))
+    blocks = list(_reading_blocks(page))
     left = Counter(round(b.box.x0) for b in blocks)
     right = Counter(round(b.box.x1) for b in blocks)
     middle = Counter(round((b.box.x0 + b.box.x1) / 2) for b in blocks)
@@ -154,39 +194,18 @@ def _aligned_blocks(page):
 
 def extract_pdf(data: bytes) -> list[str]:
     with _LOCK, _open(data) as source:
-        text = [block.text for page in source for block in _blocks(page)]
+        text = [block.text for page in source for block in _reading_blocks(page)
+                if not fixed_notation(block)]
         if not text or not any(s.replace("\ufffd", "").strip() for s in text):
             raise ValueError(_NO_TEXT)
         return text
 
 
-def _wrap(text, font, width):
-    """Wrap using glyph advances in ems, with hard breaks for very long words."""
-    for paragraph in text.expandtabs(4).split("\n"):
-        if not paragraph:
-            yield ""
-            continue
-        widths = font.char_lengths(paragraph, fontsize=1)
-        start = 0
-        while start < len(paragraph):
-            end, last_break, used = start, start, 0
-            while end < len(paragraph) and used + widths[end] <= width:
-                char = paragraph[end]
-                used += widths[end]
-                end += 1
-                if char.isspace() or char in "-/" or ord(char) >= 0x2E80:
-                    last_break = end
-            if end < len(paragraph) and last_break > start:
-                end = last_break
-            end = max(start + 1, end)
-            yield paragraph[start:end].rstrip()
-            start = end
-            while start < len(paragraph) and paragraph[start].isspace():
-                start += 1
-
-
 def _fit(text, font, width, height, preferred):
     """Use the source size if possible and stop shrinking before text is illegible."""
+    if ("\n" not in text and preferred <= height + .01
+            and font.text_length(text, fontsize=preferred) <= width + .01):
+        return [text], preferred
     minimum = min(6, preferred * 0.75)
     largest = min(preferred, height / 1.1)
     for index in range(13):
@@ -205,11 +224,14 @@ def _fit(text, font, width, height, preferred):
     return None
 
 
-def _replace(page, pairs, fonts, notes, overlays):
+def _replace(page, pairs, fonts, notes, overlays, all_blocks):
     """Remove just the changed glyphs; do not white out pictures, fills or rules."""
     rotation = page.rotation
     if rotation:
         page.set_rotation(0)
+    rules = _rules(page)
+    planned = compose_columns(pairs, all_blocks, fonts["normal"],
+                              lambda a, b: _separated(rules, a, b))
     for block, _ in pairs:
         for box in block.lines:
             # Redaction deletes any intersecting glyph. Inset each strip to avoid
@@ -228,6 +250,16 @@ def _replace(page, pairs, fonts, notes, overlays):
 
     writers = {}
     for block, text in pairs:
+        if id(block) in planned:
+            layout = planned[id(block)]
+            if layout is not None:
+                key = (block.color, 0)
+                if key not in writers:
+                    writers[key] = pdf.TextWriter(page.rect, color=block.color)
+                for value, x, y in layout.rows:
+                    if value:
+                        writers[key].append((x, y), value, font=fonts["normal"], fontsize=layout.size)
+            continue
         box = block.box & page.rect
         if box.is_empty:
             continue
@@ -262,9 +294,9 @@ def _replace(page, pairs, fonts, notes, overlays):
         top = box.y0 + (padding if len(block.lines) == 1 else min(padding, 0.1 * size))
         for row, line in enumerate(lines):
             x = box.x0
-            if not angle and block.alignment == "right":
+            if not angle and block.alignment == "right" and len(block.lines) == 1:
                 x = box.x1 - font.text_length(line, fontsize=size)
-            elif not angle and (block.alignment == "center" or abs(pivot.x - page.rect.width / 2) < 3):
+            elif not angle and len(block.lines) == 1 and (block.alignment == "center" or abs(pivot.x - page.rect.width / 2) < 3):
                 x = pivot.x - font.text_length(line, fontsize=size) / 2
             writer.append((x, top + (0.88 + row * 1.18) * size), line, font=font, fontsize=size)
         if angle:
@@ -331,14 +363,17 @@ def render_pdf(data: bytes, translations: list[str], bilingual: bool) -> bytes:
         index, notes, overlay_pages = 0, [], []
         for page in translated:
             pairs = []
-            for block in _aligned_blocks(page):
+            blocks = _aligned_blocks(page)
+            for block in blocks:
+                if fixed_notation(block):
+                    continue
                 if index >= len(translations):
                     raise ValueError(_MISMATCH)
                 text = translations[index].strip()
                 index += 1
                 if text != block.text:
                     pairs.append((block, text))
-            if pairs and _replace(page, pairs, fonts, notes, overlays):
+            if pairs and _replace(page, pairs, fonts, notes, overlays, blocks):
                 overlay_pages.append(page.number)
         if not index:
             raise ValueError(_NO_TEXT)

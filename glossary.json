@@ -1,5 +1,9 @@
 {
   "en_zh-TW": {
+    "and": "與",
+    "at": "於",
+    "of": "的",
+    "Fig.": "圖",
     "Quantity": "數量",
     "Qty": "數量",
     "Unit price": "單價",
@@ -14,6 +18,10 @@
     "Date": "日期"
   },
   "en_zh-CN": {
+    "and": "与",
+    "at": "于",
+    "of": "的",
+    "Fig.": "图",
     "Quantity": "数量",
     "Qty": "数量",
     "Unit price": "单价",
