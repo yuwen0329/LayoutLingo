@@ -10,6 +10,7 @@ let textMode = false, file = null, job = "", result = null, working = false, exp
 let domains = {};
 let edits = {}, page = 0, version = 0, previewURL = "", previewing = false;
 let pdfIndex = 0, pageCount = 0, lastTouch = 0;
+let previewFallback = "", previewExtra = 0;
 let outputRequest = null;
 const outputTimeout = 180000;
 function touch() {
@@ -122,6 +123,8 @@ function render() {
 }
 function clearPreview() {
   previewing = false;
+  previewFallback = "";
+  previewExtra = 0;
   $("proof").removeAttribute("src");
   $("proof").classList.remove("enlarged");
   $("zoom").textContent="放大";
@@ -215,6 +218,43 @@ async function start() {
     reset(); notify(e.message);
   }
 }
+function watchPdfExport(id, signal) {
+  const progress = new AbortController();
+  const labels = {
+    start: "正在準備 PDF", page: "正在排版", redact: "正在替換原文",
+    retry: "改用相容排版", save: "正在儲存 PDF"
+  };
+  async function poll() {
+    try {
+      const response = await api("export-status?id="+id, {signal:progress.signal});
+      const {stage, page, total} = await response.json();
+      if (progress.signal.aborted || !Object.hasOwn(labels, stage)) return;
+      const current = page > 0 && total >= page ? "　第 "+page+" / "+total+" 頁" : "";
+      $("outputStatus").textContent = labels[stage]+current+"…";
+    } catch {
+      // A missing or slow progress endpoint must never block the actual export.
+    } finally {
+      if (!progress.signal.aborted) timer = setTimeout(poll, 1000);
+    }
+  }
+  let timer = setTimeout(poll, 1000);
+  function stop() {
+    clearTimeout(timer);
+    progress.abort();
+    signal.removeEventListener("abort", stop);
+  }
+  signal.addEventListener("abort", stop, {once:true});
+  return stop;
+}
+
+function pdfNotice(fallback, extra) {
+  const pages = (fallback || "").split(",").map(Number).filter(n => Number.isSafeInteger(n) && n > 0);
+  const messages = [];
+  if (pages.length) messages.push("第 "+[...new Set(pages)].join("、")+" 頁改用相容排版，請特別檢查這些頁面的圖片與文字。");
+  if (extra) messages.push("部分譯文超出原文字框，已在文件末尾增加 "+extra+" 頁延伸譯文，請查看編號。");
+  if (messages.length) notify(messages.join(" "));
+}
+
 async function previewPage(index, signal) {
   const res=await api("page?id="+job+"&index="+index, {method:"POST",signal});
   const blob=await res.blob();
@@ -224,8 +264,8 @@ async function previewPage(index, signal) {
   $("proof").src=previewURL;
   pdfIndex=index;
   pageCount=Number(res.headers.get("X-Pages"));
-  const extra=Number(res.headers.get("X-Extra"));
-  if(extra) notify("部分譯文超出原文字框，已在文件末尾增加 "+extra+" 頁延伸譯文，請查看編號。");
+  previewExtra=Number(res.headers.get("X-Extra"));
+  pdfNotice(previewFallback, previewExtra);
   $("position").textContent=(index+1)+" / "+pageCount;
   $("pageImage").scrollTo(0,0);
 }
@@ -262,10 +302,20 @@ function turnPage(index) {
 function save(preview=false) {
   return runOutput(preview ? "正在準備版面預覽…" : "正在產生檔案…", async signal => {
     if (preview) clearPreview();
-    const res = await api("export?id="+job,{
-      method:"POST", body:JSON.stringify({format:output(),bilingual:both(),edits,preview}), signal
-    });
+    const format = output();
+    const stop = result.ext==="pdf" && format==="pdf" ? watchPdfExport(job, signal) : null;
+    let res;
+    try {
+      res = await api("export?id="+job,{
+        method:"POST", body:JSON.stringify({format,bilingual:both(),edits,preview}), signal
+      });
+    } finally {
+      stop?.();
+    }
+    const fallback = res.headers.get("X-Fallback-Pages");
     if(preview){
+      previewFallback = fallback;
+      $("outputStatus").textContent = "正在讀取預覽頁面…";
       await previewPage(0, signal);
       previewing=true;
       show("viewer",true); show("pairs",false);
@@ -280,6 +330,7 @@ function save(preview=false) {
       link.download=(textMode?"LayoutLingo":file.name.replace(/\.[^.]+$/,""))+"_"+result.target+(both()?"_雙語對照":"_僅譯文")+"."+output();
       document.body.append(link); link.click(); link.remove();
       setTimeout(()=>URL.revokeObjectURL(url),60000);
+      if (format==="pdf") pdfNotice(fallback, previewing ? previewExtra : 0);
     }
   });
 }

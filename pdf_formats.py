@@ -231,14 +231,7 @@ def _fit(text, font, width, height, preferred):
     return None
 
 
-def _replace(page, pairs, fonts, notes, overlays, all_blocks):
-    """Remove just the changed glyphs; do not white out pictures, fills or rules."""
-    rotation = page.rotation
-    if rotation:
-        page.set_rotation(0)
-    rules = _rules(page)
-    planned = compose_columns(pairs, all_blocks, fonts["normal"],
-                              lambda a, b: _separated(rules, a, b))
+def _redact(page, pairs):
     for block, _ in pairs:
         for box in block.lines:
             # Redaction deletes any intersecting glyph. Inset each strip to avoid
@@ -249,6 +242,30 @@ def _replace(page, pairs, fonts, notes, overlays, all_blocks):
             page.add_redact_annot(box + (dx, dy, -dx, -dy), fill=False, cross_out=False)
     page.apply_redactions(images=pdf.PDF_REDACT_IMAGE_NONE,
                           graphics=pdf.PDF_REDACT_LINE_ART_NONE)
+
+
+def _dense_graphics(page):
+    # A single plot can draw the same image tiles tens of thousands of times.
+    # MuPDF's redaction filter may then spend minutes rewriting one page.
+    return len(page.get_images()) >= 100 and page.read_contents().count(b" Do") >= 5000
+
+
+def _replace(page, pairs, fonts, notes, overlays, all_blocks, fallback, report):
+    """Remove just the changed glyphs; do not white out pictures, fills or rules."""
+    rotation = page.rotation
+    if rotation:
+        page.set_rotation(0)
+    rules = _rules(page)
+    planned = compose_columns(pairs, all_blocks, fonts["normal"],
+                              lambda a, b: _separated(rules, a, b))
+    if fallback or _dense_graphics(page):
+        from pdf_fallback import remove_text
+        report("retry")
+        remove_text(page, pairs)
+    else:
+        report("redact")
+        _redact(page, pairs)
+    report("page")
     # TextWriter assumes symmetric crop margins. A fresh transparent layer
     # avoids baseline offsets for cropped pages and shifted media boxes.
     layer = page
@@ -361,14 +378,22 @@ def preview_page(data, index, original=None):
         return pixels.tobytes("png"), len(doc), extra
 
 
-def render_pdf(data: bytes, translations: list[str], bilingual: bool) -> bytes:
+def render_pdf(data: bytes, translations: list[str], bilingual: bool, *,
+               fallback_pages=(), progress=None) -> bytes:
     """Keep page geometry. In bilingual mode place the untouched page on the left."""
     with _LOCK, _open(data) as source, pdf.open() as translated, pdf.open() as overlays:
         # Copy page content without document actions, file attachments, or forms.
         translated.insert_pdf(source, links=False, annots=False, widgets=False)
         fonts = {"normal": pdf.Font("cjk"), "bold": pdf.Font("hebo")}
         index, notes, overlay_pages = 0, [], []
-        for page in translated:
+        total = len(translated)
+
+        def report(stage):
+            if progress:
+                progress(stage, number, total)
+
+        for number, page in enumerate(translated, 1):
+            report("page")
             pairs = []
             blocks = _aligned_blocks(page)
             for block in blocks:
@@ -380,12 +405,14 @@ def render_pdf(data: bytes, translations: list[str], bilingual: bool) -> bytes:
                 index += 1
                 if text != block.text:
                     pairs.append((block, text))
-            if pairs and _replace(page, pairs, fonts, notes, overlays, blocks):
+            if pairs and _replace(page, pairs, fonts, notes, overlays, blocks,
+                                  number in fallback_pages, report):
                 overlay_pages.append(page.number)
         if not index:
             raise ValueError(_NO_TEXT)
         if index != len(translations):
             raise ValueError(_MISMATCH)
+        report("save")
         _apply_overlays(translated, overlays, overlay_pages)
         with pdf.open() as paired:
             if bilingual:

@@ -19,6 +19,7 @@ from engine import translate, LANGUAGES, route
 from domain_profiles import CATALOG, DOMAINS
 from formats import Document, EXTENSIONS
 from pdf_formats import preview_page
+from pdf_worker import render_isolated
 from install_models import PAIRS, installed
 
 ROOT = Path(__file__).resolve().parent
@@ -41,6 +42,7 @@ class PdfPreview:
     bilingual: bool
     edits: dict[str, str]
     data: bytes
+    fallback: tuple[int, ...] = ()
 
 
 @dataclass
@@ -53,6 +55,7 @@ class Job:
     document: Document | None = None
     preview: PdfPreview | None = None
     output_lock: threading.Lock = field(default_factory=threading.Lock)
+    output_status: dict = field(default_factory=lambda: {"stage":"idle"})
     translations: list = field(default_factory=list)
     details: dict = field(default_factory=dict)
     cancelled: threading.Event = field(default_factory=threading.Event)
@@ -96,12 +99,19 @@ class Job:
                        evidence=self.details.get("evidence", []), fields=self.details.get("fields", []))
         return out
 
-    def export(self, fmt, edits, bilingual, is_preview):
+    def report_output(self, stage, page, total, fallback):
+        self.output_status = {"stage":stage, "page":page, "total":total, "fallback":fallback}
+
+    def export(self, fmt, edits, bilingual, is_preview, *, headers=None):
         if not self.output_lock.acquire(blocking=False):
             raise ValueError("這份文件的匯出仍在處理中，請稍後再試。")
         try:
+            if fmt == "original":
+                fmt = self.document.ext
             cached = self.preview
             if fmt == "pdf" and cached and cached.bilingual == bilingual and cached.edits == edits:
+                if headers is not None:
+                    headers["X-Fallback-Pages"] = ",".join(map(str, cached.fallback))
                 return cached.data
             lines = self.translations.copy()
             for key, value in edits.items():
@@ -111,11 +121,20 @@ class Job:
                 if self.document.ext in ("srt", "vtt") and ("\n" in value or "\r" in value):
                     raise ValueError("字幕修改請勿插入換行。")
                 lines[int(key)] = value
-            data = self.document.export(lines, bilingual, fmt)
-            if is_preview:
-                self.preview = PdfPreview(bilingual, edits.copy(), data)
+            fallback = ()
+            if fmt == self.document.ext == "pdf":
+                data, fallback = render_isolated(self.document.data, lines, bilingual,
+                                                 self.report_output, self.cancelled)
+            else:
+                data = self.document.export(lines, bilingual, fmt)
+            if fmt == "pdf":
+                if headers is not None:
+                    headers["X-Fallback-Pages"] = ",".join(map(str, fallback))
+                if is_preview or self.document.ext == "pdf":
+                    self.preview = PdfPreview(bilingual, edits.copy(), data, fallback)
             return data
         finally:
+            self.report_output("idle", 0, 0, [])
             self.touched = time.monotonic()
             self.output_lock.release()
 
@@ -197,6 +216,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send({"error":"請從本機程式操作。"}, status=403)
         if self.command == "GET" and path == "/api/status":
             return self.send(lookup(params.get("id")).info())
+        if self.command == "GET" and path == "/api/export-status":
+            return self.send(lookup(params.get("id")).output_status)
         if self.command != "POST":
             return self.send({"error":"找不到此操作。"}, status=404)
         if path == "/api/quick":
@@ -251,10 +272,11 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(fmt, str) or not isinstance(edits, dict):
                 raise ValueError("修改內容格式不正確。")
             is_preview = fmt == "pdf" and obj.get("preview") is True
-            result = job.export(fmt, edits, obj.get("bilingual") is True, is_preview)
+            headers = {}
+            result = job.export(fmt, edits, obj.get("bilingual") is True, is_preview, headers=headers)
             if is_preview:
-                return self.send({"ok":True})
-            return self.send(result, MIME.get(fmt, "application/octet-stream"))
+                return self.send({"ok":True}, headers=headers)
+            return self.send(result, MIME.get(fmt, "application/octet-stream"), headers=headers)
         return self.send({"error":"找不到此操作。"}, status=404)
 
     def handle_request(self):
