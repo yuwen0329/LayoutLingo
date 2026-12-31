@@ -7,6 +7,7 @@ for (const [code, name] of Object.entries(languages)) {
   $("target").add(new Option(name, code));
 }
 let textMode = false, file = null, job = "", result = null, working = false, exporting = false;
+let domains = {};
 let edits = {}, page = 0, version = 0, previewURL = "", previewing = false;
 let pdfIndex = 0, pageCount = 0, lastTouch = 0;
 function touch() {
@@ -36,7 +37,12 @@ async function api(path, options = {}) {
 }
 async function health() {
   try {
-    const {ready,total} = await (await api("health")).json();
+    const {ready,total,domains:catalog,domainErrors} = await (await api("health")).json();
+    domains = catalog || {};
+    for (const [id, label] of Object.entries(domains).sort((a,b) => a[1].localeCompare(b[1], "zh-TW"))) {
+      $("domain").add(new Option(label, id));
+    }
+    if (domainErrors?.length) notify("下列本機詞庫無法載入，請檢查格式後重啟程式。" + domainErrors.join("、"));
     $("health").classList.toggle("bad", ready < total);
     $("health").querySelector("span").textContent = ready === total ? "本機已就緒" : "缺少語言包";
     $("packs").textContent = "已安裝 " + ready + " / " + total + " 個本機語言包。" +
@@ -59,6 +65,15 @@ function controls() {
   for (const id of ["docsTab","textTab","sample","remove","again","source","target","format","preview","review","prev","next","copyBtn"]) $(id).disabled = locked;
   const englishToChinese = ["auto", "en"].includes(result?.source || $("source").value) && $("target").value.startsWith("zh-");
   show("domainLabel", englishToChinese);
+  const automatic = englishToChinese && result && $("domain").value === "auto";
+  show("domainNote", !!automatic);
+  if (automatic) {
+    const matched = result.evidence || [];
+    const fields = (result.fields || []).map(code => domains[code]).filter(Boolean);
+    $("domainNote").textContent = matched.length ? "辨識線索　" + matched.join("、") :
+      fields.length ? "依段落套用　" + fields.slice(0,3).join("、") :
+      "領域線索不足，已採用一般翻譯。可按「重新翻譯」手動指定領域。";
+  }
   $("domain").disabled = $("source").disabled = $("target").disabled = locked || !!result;
   $("flip").disabled = locked || !!result;
   $("format").disabled = locked || (!!result && ext()==="docx");
@@ -179,7 +194,8 @@ async function start() {
       if(state.status==="done"){
         result=state; working=false;
         $("summary").textContent = (file && !textMode ? file.name+" · " : "") + languages[state.source]+" → "+languages[state.target]+
-          (state.pivot?"（經英文轉譯）":"")+(state.domain==="refrigeration"?" · 冷凍空調術語":"")+
+          (state.pivot?"（經英文轉譯）":"")+(domains[state.domain]?" · "+domains[state.domain]+"術語":
+            state.fields?.length?" · 跨領域術語":"")+
           " · "+state.originals.length+" 段，可直接修改譯文";
         if(state.source === state.target) notify("偵測到原文與譯文語言相同。若結果不符預期，請重新翻譯並指定原文語言。");
         review(); render(); return;

@@ -379,6 +379,14 @@ fieldset,legend {
 #domainLabel {
   margin-bottom: 18px;
 }
+#domainNote {
+  display: block;
+  margin-top: 7px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
 #formatLabel {
   margin-top: 18px;
 }

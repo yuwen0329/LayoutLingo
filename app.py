@@ -16,7 +16,7 @@ import re
 import os
 
 from engine import translate, LANGUAGES, route
-from terminology import DOMAINS
+from domain_profiles import CATALOG, DOMAINS
 from formats import Document, EXTENSIONS
 from pdf_formats import preview_page
 from install_models import PAIRS, installed
@@ -84,7 +84,8 @@ class Job:
         if self.status == "done":
             out.update(originals=self.document.originals, translations=self.translations, ext=self.document.ext,
                        source=self.source, target=self.target, pivot=len(route(self.source, self.target)) == 2,
-                       domain=self.details.get("domain", "general"))
+                       domain=self.details.get("domain", "general"),
+                       evidence=self.details.get("evidence", []), fields=self.details.get("fields", []))
         return out
 
 
@@ -158,6 +159,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(file.read_bytes(), mimetypes.guess_type(file)[0] or "application/octet-stream")
         if self.command == "GET" and path == "/api/health":
             return self.send({"app":"LayoutLingo", "languages":LANGUAGES,
+                              "domains":CATALOG.labels, "domainErrors":CATALOG.errors,
                               "ready":sum(installed(p) for p in PAIRS),
                               "total":len(PAIRS)})
         if not ext_call and client != "ui":

@@ -1,0 +1,41 @@
+{
+  "label": "冷凍空調",
+  "strong": [
+    "refrigerated case", "refrigerated display case", "refrigeration case",
+    "refrigeration display case", "refrigerated cabinet", "refrigerated display cabinet",
+    "low temperature case", "medium temperature case", "low temperature closed case",
+    "medium temperature open case", "sensible case credit", "latent case credit",
+    "case evaporator", "case precooling", "vapor compression cycle", "refrigeration cycle",
+    "refrigeration system", "air handling unit", "variable refrigerant flow",
+    "heating ventilation and air conditioning", "heat pump system"
+  ],
+  "cues": [
+    "refrigeration", "refrigerated", "refrigerator", "evaporator", "defrost",
+    "defrosting", "freezer", "refrigerant", "superheat", "chiller", "heat pump", "condenser"
+  ],
+  "support": [
+    "EnergyPlus", "HVAC", "supermarket", "grocery store", "display case", "display cabinet",
+    "case air", "case temperature", "case credit", "case load", "cooling load", "compressor"
+  ],
+  "terms": {
+    "refrigerant": "冷媒",
+    "refrigeration cycle": "冷凍循環",
+    "vapor compression cycle": "蒸氣壓縮循環",
+    "air handling unit": "空氣處理機組",
+    "variable refrigerant flow": "變冷媒流量",
+    "heat pump": "熱泵",
+    "compressor": "壓縮機",
+    "evaporator": "蒸發器",
+    "condenser": "冷凝器",
+    "chilled water": "冰水",
+    "chiller": "冰水主機",
+    "coefficient of performance": "性能係數",
+    "air conditioning system": "空調系統",
+    "energy efficiency ratio": "能源效率比",
+    "heat exchanger": "熱交換器",
+    "temperature setpoint": "溫度設定值",
+    "defrost cycle": "除霜週期",
+    "relative humidity": "相對濕度",
+    "mass flow rate": "質量流率"
+  }
+}

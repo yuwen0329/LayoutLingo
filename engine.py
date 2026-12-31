@@ -11,7 +11,8 @@ import sentencepiece
 from opencc import OpenCC
 
 from cjk_text import clean_cjk_text
-from terminology import resolve_domain, term_boundary, translate_terms
+from domain_profiles import CATALOG
+from terminology import term_boundary, translate_terms
 
 MODEL_ROOT = Path(__file__).resolve().parent / "models"
 LANGUAGES = {"zh-TW":"繁體中文", "en":"英文", "ja":"日文", "ko":"韓文",
@@ -25,6 +26,7 @@ _LATIN = re.compile(r"[A-Za-zÀ-ÿ]")
 _PROTECTED = re.compile(
     r"(https?://[^\s<>]+|[\w.+-]+@[\w.-]+\.\w+|[\w.-]+\.(?:pdf|docx|xlsx|pptx|txt|csv|json|srt|vtt)\b"
     r"|\r\n|[\r\n\t]|\{\{[^{}\n]+\}\}|\{\d+\}|\x0b| {3,})", re.I)
+_LINE_BREAK = re.compile(r"\r\n|[\r\n\x0b]")
 _BOUNDARY = re.compile(r'(?<=[。！？])|(?<=[.!?])(?=\s+)')
 _NON_TEXT = re.compile(r"^(?:[A-Z0-9_-]{1,3}|[0-9]+(?:[.:,/-][0-9]+)*[%°a-zA-Z]*|[A-Z]+[-_][A-Z\d_-]+)$")
 
@@ -54,13 +56,16 @@ def _detector():
 
 def detect(texts):
     sample = "\n".join(t[:600] for t in texts[:100])[:6000]
-    if _KANA.search(sample):
+    latin = len(_LATIN.findall(sample))
+    # A translated affiliation or a local place name should not redirect an
+    # English abstract to a different pair of language models.
+    if len(_KANA.findall(sample)) > latin / 10:
         return "ja"
-    if _HANGUL.search(sample):
+    if len(_HANGUL.findall(sample)) > latin / 10:
         return "ko"
-    if len(_HAN.findall(sample)) * 5 > len(_LATIN.findall(sample)):
+    if len(_HAN.findall(sample)) * 5 > latin:
         return "zh-TW" if _converter("t2s").convert(sample) != sample else "zh-CN"
-    if len(_LATIN.findall(sample)) < 4:
+    if latin < 4:
         return "en"
     result = _detector().compute_language_confidence_values(sample[:2500])
     if result and (len(sample) >= 25 or result[0].value >= .7):
@@ -92,7 +97,7 @@ def _model(pair):
     return tok, engine
 
 
-def _chunks(text, limit=240, *, keep_terms=False):
+def _chunks(text, limit=240, *, keep_terms=False, scope=("refrigeration",)):
     # Split on punctuation and words. Bound length before tokenizer as well.
     for part in _BOUNDARY.split(text):
         while len(part) > limit:
@@ -101,7 +106,7 @@ def _chunks(text, limit=240, *, keep_terms=False):
             if cut < limit // 2:
                 cut = limit
             if keep_terms:
-                cut = term_boundary(part, cut)
+                cut = term_boundary(part, cut, scope)
             yield part[:cut]
             part = part[cut:]
         if part:
@@ -154,11 +159,18 @@ def translate(texts, source, target, progress=lambda value: None, *, domain="aut
     if source == "auto":
         source = detect(texts)
     progress(0)
-    selected = "general"
-    if source == "en" and target in _CHINESE:
-        selected = resolve_domain((_PROTECTED.sub(" ", t) for t in texts), domain)
+    use_domains = source == "en" and target in _CHINESE
+    # Keep headings and paragraph boundaries even for text supplied in a
+    # single request string. Split protected URLs and placeholders out of cues.
+    source_lines = (_PROTECTED.sub(" | ", line) for t in texts for line in _LINE_BREAK.split(t))
+    selection = CATALOG.select(source_lines, domain) if use_domains else None
+    scopes = iter(selection.scopes) if selection else None
     if details is not None:
-        details["domain"] = selected
+        details["domain"] = selection.primary if selection else "general"
+        details["evidence"] = selection.evidence if selection else []
+        details["fields"] = list(dict.fromkeys(
+            code for scope in selection.scopes for code in scope if code != "general"
+        )) if selection else []
     path = route(source, target)
     if not path:
         if target in _CHINESE:
@@ -168,12 +180,15 @@ def translate(texts, source, target, progress=lambda value: None, *, domain="aut
     terms = _glossary().get(source + "_" + target, {})
     unique, lines = {}, []
     for text in texts:
+        scope = next(scopes) if scopes else ("general",)
         line = []
         for index, part in enumerate(_PROTECTED.split(text)):
             if index % 2:
                 line.append(part)
+                if scopes and _LINE_BREAK.fullmatch(part):
+                    scope = next(scopes)
                 continue
-            for piece in _chunks(part, keep_terms=selected == "refrigeration"):
+            for piece in _chunks(part, keep_terms=scope != ("general",), scope=scope):
                 raw = piece.strip()
                 if raw.casefold() in terms:
                     line.append(piece.replace(raw, terms[raw.casefold()], 1))
@@ -189,17 +204,19 @@ def translate(texts, source, target, progress=lambda value: None, *, domain="aut
                     continue
                 if source in _CHINESE:
                     raw = _converter("t2s").convert(raw)
-                line.extend([piece[:len(piece)-len(piece.lstrip())], unique.setdefault(raw, len(unique)), piece[len(piece.rstrip()):]])
+                # The same caption can mean different things in two sections.
+                key = (raw, scope)
+                line.extend([piece[:len(piece)-len(piece.lstrip())], unique.setdefault(key, len(unique)), piece[len(piece.rstrip()):]])
         lines.append(line)
-    phrases = list(unique)
-    if selected == "refrigeration":
+    phrases = [raw for raw, scope in unique]
+    if selection and any(scope != ("general",) for _, scope in unique):
         def step(batch, start, stop):
             result = _step("en_zh", batch, lambda fraction: progress(start + (stop - start) * fraction))
             # Localize the model's prose before inserting the approved Taiwanese
             # terms. OpenCC otherwise rewrites e.g. load dispatch as scheduling.
             return [_typography(s, target) for s in result] if target == "zh-TW" else result
 
-        phrases = translate_terms(phrases, step)
+        phrases = translate_terms(phrases, step, [scope for _, scope in unique])
         if target == "zh-CN":
             phrases = [_typography(s, target) for s in phrases]
     else:

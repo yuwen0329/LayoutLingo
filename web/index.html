@@ -68,9 +68,8 @@
 </div>
 <label id="domainLabel">專業領域<select id="domain">
 <option value="auto">自動辨識</option>
-<option value="refrigeration">冷凍空調</option>
 <option value="general">一般翻譯（停用術語）</option>
-</select></label>
+</select><small id="domainNote" hidden></small></label>
 <fieldset><legend>輸出內容</legend>
 <label class="choice"><input type="radio" name="mode" value="single" checked><span class="paper one"><b></b></span><span><b>僅譯文</b><small id="singleHelp">以譯文取代原文，保留原版面</small></span></label>
 <label class="choice"><input type="radio" name="mode" value="both"><span class="paper two"><b></b><b></b></span><span><b>原文＋譯文對照</b><small id="bothHelp">將原文與譯文放在同一份檔案</small></span></label>
@@ -85,7 +84,8 @@
 <dialog id="help"><div class="row"><h2>關於 LayoutLingo</h2><button aria-label="關閉" class="round" id="closeHelp"><svg><use href="#close"/></svg></button></div>
 <p id="packs"></p><p>下載好語言包後，翻譯使用這台電腦的 CPU，不需要 API 金鑰或付費額度。部分語言組合會透過英文轉譯。短句或專有名詞請先校對。</p>
 <h3>如何選擇專業領域？</h3>
-<p>英文翻成中文時，程式會依文件主題與句中詞組選用術語。例如冷凍空調論文中的 refrigerated case 譯為「冷藏展示櫃」，use case 譯為「應用情境」。短文可手動選「冷凍空調」。若文件主題不同，可選「一般翻譯」。</p>
+<p>英文翻成中文時，選「自動辨識」即可。程式會比對標題、摘要、關鍵詞和內文，並參考段落中的專業詞組。例如 stress 在力學中是「應力」，在心理學中是「壓力」。結果頁會列出辨識線索。</p>
+<p>領域不明確時會保留一般翻譯。若判斷不符預期，可按「重新翻譯」指定領域，或選「一般翻譯」停用術語。辨識和翻譯都在本機完成。</p>
 <h3>如何維持排版？</h3><dl>
 <dt>PDF</dt><dd>需有可選取的文字。保留圖表和欄位。中文段落會在原欄內重新換行，並依空間調整字級與行距。雙語版左原文、右譯文。空間不足時會縮小字級，過長內容以編號移至附頁。掃描影像內的文字不會翻譯。</dd>
 <dt>Word</dt><dd>可編輯模式保留樣式與表格，雙語版在原文之後另起新頁。若頁碼或圖片位置很重要，請選固定版面 PDF，需有本機桌面版 Word。</dd>

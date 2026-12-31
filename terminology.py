@@ -1,45 +1,16 @@
-"""Offline English-to-Chinese terminology for refrigeration engineering.
-
-Select a topic once per request. Resolve longer expressions before individual
-nouns, then let the local sentence model place the terms in the translation.
-"""
+"""Resolve domain-specific terms before sending a sentence to the local model."""
 import re
 from collections import Counter
 from typing import NamedTuple
 
-DOMAINS = ("auto", "general", "refrigeration")
-
-# "Case", "open case", "display case" and "EnergyPlus" alone are ambiguous.
-_EQUIPMENT = re.compile(
-    r"\b(?:refrigerat(?:ed|ion) (?:display )?(?:cases?|cabinets?)|"
-    r"(?:low|medium)[- ]temperature (?:open |closed )?(?:display )?cases?|"
-    r"(?:(?:sensible|latent) case credits?|case (?:evaporators?|precooling)))\b", re.I)
-_COOLING = re.compile(r"\b(?:refrigerat(?:ion|ed|ors?)|evaporators?|defrost(?:ing)?|freezers?)\b", re.I)
-_CONTEXT = re.compile(r"\b(?:EnergyPlus|HVAC|supermarkets?|grocery stores?|display (?:cases?|cabinets?)|"
-                      r"case (?:air|temperatures?|credits?|loads?)|cooling loads?|compressors?)\b", re.I)
-
-
-def resolve_domain(texts, mode):
-    if mode not in DOMAINS:
-        raise ValueError("請選擇支援的專業領域。")
-    if mode != "auto":
-        return mode
-    cooling = context = False
-    for text in texts:
-        if _EQUIPMENT.search(text):
-            return "refrigeration"
-        cooling = cooling or bool(_COOLING.search(text))
-        context = context or bool(_CONTEXT.search(text))
-        if cooling and context:
-            return "refrigeration"
-    return "general"
+from domain_profiles import CATALOG, DOMAINS, resolve_domain
 
 
 # Longer senses take priority at a shared start position. Never replace words
 # in the translated Chinese by guesswork, since e.g. a real court case can occur
 # in a technical paper too.
 _CASE = r"(?:(?:refrigerated|refrigeration) )?(?:display )?case"
-_RULES = [
+_COMMON = [
     (r"use[- ]cases?", "應用情境"),
     (r"case stud(?:y|ies)", "個案研究"),
     (r"(?:clinical|medical) case reports?", "病例報告"),
@@ -69,6 +40,8 @@ _RULES = [
     (r"worst[- ]case(?: scenario)?", "最壞情況"),
     (r"best[- ]case(?: scenario)?", "最佳情況"),
     (r"base[- ]case", "基準情境"),
+]
+_REFRIGERATION = [
     (r"gr[ae]y[- ]box " + _CASE + r" models?", "冷藏展示櫃灰箱模型"),
     (r"gr[ae]y[- ]box models?", "灰箱模型"),
     (r"gr[ae]y[- ]box", "灰箱"),
@@ -117,7 +90,17 @@ _RULES = [
     (r"EnergyPlus", "EnergyPlus"),
     (r"cases?", "展示櫃"),
 ]
-_PATTERN = re.compile(r"\b(?:" + "|".join(f"({regex})" for regex, _ in _RULES) + r")\b", re.I)
+
+def _pattern(rules):
+    return re.compile(r"\b(?:" + "|".join(f"({regex})" for regex, _ in rules) + r")\b", re.I)
+
+
+_COMMON_PATTERN = _pattern(_COMMON)
+_CASE_PATTERN = _pattern(_REFRIGERATION)
+_DEFAULT = ("refrigeration",)
+_CURRENT_ADJECTIVE = re.compile(
+    r"\s+(?:stud(?:y|ies)|research|work|paper|article|model|method|version|approach|state|"
+    r"results?|data|system|practice|understanding|analysis|design|literature|technology)\b", re.I)
 _OTHER = re.compile(r"\b(?:patients?|doctors?|diagnos\w*|hospitals?|clinical|diseases?|courts?|lawsuits?|"
                     r"judges?|lawyers?|defendants?|prosecutors?|litigation|museums?|exhibits?)\b", re.I)
 _AMBIGUOUS = re.compile(r"(?:(?:open|closed|display|open and closed|closed and open) )?cases?", re.I)
@@ -125,11 +108,40 @@ _MARKER = re.compile(r"\{\s*(\d{1,3})\s*\}")
 _NUMBER_SUFFIX = re.compile(r"(\{\s*\d{1,3}\s*\})\s*[号號](?![码碼])")
 
 
-def term_boundary(text, cut):
+def _matches(text, scope):
+    """Prefer the longest phrase, using the local field to break ties."""
+    if scope == ("general",):
+        return
+    candidates = []
+    for start, end, translations in CATALOG.terms.find(text):
+        single = text[start:end].isalpha()
+        if single and text[start:end].casefold() == "current" and _CURRENT_ADJECTIVE.match(text, end):
+            continue
+        for domain in (scope[:1] if single else scope):
+            if domain in translations:
+                candidates.append((start, end, translations[domain]))
+                break
+    for match in _COMMON_PATTERN.finditer(text):
+        candidates.append((match.start(), match.end(), _COMMON[match.lastindex-1][1]))
+    if "refrigeration" in scope:
+        for match in _CASE_PATTERN.finditer(text):
+            if _AMBIGUOUS.fullmatch(match[0]) and (scope[0] != "refrigeration" or _OTHER.search(text)):
+                continue
+            if scope[0] != "refrigeration" and match[0].isalpha():
+                continue
+            candidates.append((match.start(), match.end(), _REFRIGERATION[match.lastindex-1][1]))
+    cursor = 0
+    for start, end, term in sorted(candidates, key=lambda item: (item[0], -item[1])):
+        if start >= cursor:
+            yield start, end, term
+            cursor = end
+
+
+def term_boundary(text, cut, scope=_DEFAULT):
     """Keep multiword terms intact at the model's input length limit."""
-    for match in _PATTERN.finditer(text[:cut + 100]):
-        if 0 < match.start() < cut < match.end():
-            return match.start()
+    for start, end, _ in _matches(text[:cut + 110], scope):
+        if 0 < start < cut < end:
+            return start
     return cut
 
 
@@ -149,19 +161,16 @@ class Plan(NamedTuple):
         return _MARKER.sub(lambda m: self.parts[2*(int(m[1])-71)+1], text)
 
 
-def plan_terms(raw):
-    if re.fullmatch(r"case credits?", raw, re.I):
+def plan_terms(raw, scope=_DEFAULT):
+    if "refrigeration" in scope and re.fullmatch(r"case credits?", raw, re.I):
         # Use the short form for stand-alone keywords and narrow labels.
         return Plan(("", "負荷抵減量", ""))
     parts = []
-    end = 0
-    for match in _PATTERN.finditer(raw):
-        term = _RULES[match.lastindex-1][1]
-        if _AMBIGUOUS.fullmatch(match[0]) and _OTHER.search(raw):
-            continue
-        parts.extend((raw[end:match.start()], term))
-        end = match.end()
-    parts.append(raw[end:])
+    cursor = 0
+    for start, end, term in _matches(raw, scope):
+        parts.extend((raw[cursor:start], term))
+        cursor = end
+    parts.append(raw[cursor:])
     return Plan(tuple(parts))
 
 
@@ -169,16 +178,19 @@ _LINKS = {"a": "", "an": "", "the": "", "and": "與", "or": "或", "of": "的", 
           "is": "是", "are": "是", "to": "至", "for": "用於", "with": "與", "via": "透過"}
 
 
-def translate_terms(phrases, step):
+def translate_terms(phrases, step, scopes):
     """Batch masked sentences. If a term is dropped or duplicated, translate
     only unprotected spans of that sentence and insert the terms verbatim."""
-    plans = [plan_terms(raw) for raw in phrases]
+    plans = [plan_terms(raw, scope) for raw, scope in zip(phrases, scopes, strict=True)]
     result = [None] * len(plans)
     pending, fallback = {}, []
     for i, plan in enumerate(plans):
         if len(plan.parts) == 1:
             pending[i] = phrases[i]
-        elif _MARKER.search(phrases[i]) or not any(re.search("[A-Za-z]", t) for t in plan.parts[::2]):
+        elif _MARKER.search(phrases[i]) or all(
+            not re.search("[A-Za-z]", t) or t.strip().casefold() in {"and", "or", "a", "an", "the"}
+            for t in plan.parts[::2]
+        ):
             fallback.append(i)
         else:
             pending[i] = plan.masked()
