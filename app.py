@@ -16,6 +16,7 @@ import re
 import os
 
 from engine import translate, LANGUAGES, route
+from terminology import DOMAINS
 from formats import Document, EXTENSIONS
 from pdf_formats import preview_page
 from install_models import PAIRS, installed
@@ -45,6 +46,7 @@ class Job:
     document: Document | None = None
     preview: bytes = b""
     translations: list = field(default_factory=list)
+    details: dict = field(default_factory=dict)
     cancelled: threading.Event = field(default_factory=threading.Event)
     touched: float = field(default_factory=time.monotonic)
 
@@ -53,7 +55,7 @@ class Job:
             raise InterruptedError
         self.progress = 5 + int(part * 94)
 
-    def run(self, ext, data, source, target, fixed):
+    def run(self, ext, data, source, target, fixed, domain="auto"):
         try:
             if self.cancelled.is_set():
                 return
@@ -62,7 +64,8 @@ class Job:
             if len(doc.originals) > 30000 or sum(map(len, doc.originals)) > 1200000:
                 raise ValueError("超過 30,000 段或 120 萬字，請分割文件再翻譯。")
             self.status = "translating"
-            self.source, self.translations = translate(doc.originals, source, target, self.report)
+            self.source, self.translations = translate(doc.originals, source, target, self.report,
+                                                       domain=domain, details=self.details)
             self.target, self.document = target, doc
             self.progress, self.status = 100, "done"
         except InterruptedError:
@@ -80,7 +83,8 @@ class Job:
         out = {"status":self.status, "progress":self.progress, "error":self.error}
         if self.status == "done":
             out.update(originals=self.document.originals, translations=self.translations, ext=self.document.ext,
-                       source=self.source, target=self.target, pivot=len(route(self.source, self.target)) == 2)
+                       source=self.source, target=self.target, pivot=len(route(self.source, self.target)) == 2,
+                       domain=self.details.get("domain", "general"))
         return out
 
 
@@ -173,6 +177,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.send({"source":source,"translations":result})
         if path == "/api/start":
             ext = params.get("ext")
+            domain = params.get("domain", "auto")
+            if domain not in DOMAINS:
+                raise ValueError("請選擇支援的專業領域。")
             if ext not in EXTENSIONS:
                 raise ValueError("不支援此格式，請另存為 PDF 或支援的文件格式。")
             data = self.body((100 if ext == "pdf" else 50) << 20)
@@ -182,7 +189,8 @@ class Handler(BaseHTTPRequestHandler):
                 if len(JOBS) >= 8:
                     raise ValueError("目前開啟的工作太多，請先清除其他工作。")
                 JOBS[key] = job
-            QUEUE.submit(job.run, ext, data, params.get("source"), params.get("target"), params.get("fixed") == "1")
+            QUEUE.submit(job.run, ext, data, params.get("source"), params.get("target"),
+                         params.get("fixed") == "1", domain)
             return self.send({"id":key})
         if path == "/api/clear":
             with LOCK:

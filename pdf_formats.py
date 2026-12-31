@@ -63,7 +63,11 @@ def _join(lines):
     """Join a wrapped paragraph while avoiding spaces between CJK characters."""
     value = lines[0]
     for line in lines[1:]:
-        if re.search(r"[a-zA-Z]-$", value) and line[0].islower():
+        if (re.search(r"https?://\S+[-/]$", value, re.I)
+                and re.match(r"[\w.~%+]+[-/]", line)):
+            # Preserve hard hyphens and keep wrapped URL paths out of MT.
+            value += line
+        elif re.search(r"[a-zA-Z]-$", value) and line[0].islower():
             value = value[:-1] + line
         else:
             value += ("" if ord(value[-1]) >= 0x2E80 and ord(line[0]) >= 0x2E80 else " ") + line

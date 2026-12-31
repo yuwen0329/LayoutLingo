@@ -4,7 +4,7 @@ import unittest
 
 import pymupdf as pdf
 
-from pdf_formats import build_pdf, extract_pdf, render_pdf
+from pdf_formats import _join, build_pdf, extract_pdf, render_pdf
 
 
 def _report():
@@ -30,6 +30,13 @@ _TRANSLATED = ["年度報告", "類別", "數量", "技術書籍", "125", "版�
 
 
 class PdfTests(unittest.TestCase):
+    def test_wrapped_path_preserves_hyphens_but_prose_still_joins(self):
+        self.assertEqual(_join(["See https://example.org/papers/", "2025/11/cases-", "in-stores/. End."]),
+                         "See https://example.org/papers/2025/11/cases-in-stores/. End.")
+        self.assertEqual(_join(["See https://example.org/", "The next sentence."]),
+                         "See https://example.org/ The next sentence.")
+        self.assertEqual(_join(["Refriger-", "ation"]), "Refrigeration")
+
     def test_translation_only_preserves_artwork_and_cells(self):
         data = _report()
         self.assertEqual(extract_pdf(data), _ORIGINAL)

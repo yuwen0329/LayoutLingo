@@ -57,7 +57,9 @@ function controls() {
   const type = output();
   const ready = textMode ? !!$("original").value.trim() : !!file;
   for (const id of ["docsTab","textTab","sample","remove","again","source","target","format","preview","review","prev","next","copyBtn"]) $(id).disabled = locked;
-  $("source").disabled = $("target").disabled = locked || !!result;
+  const englishToChinese = ["auto", "en"].includes(result?.source || $("source").value) && $("target").value.startsWith("zh-");
+  show("domainLabel", englishToChinese);
+  $("domain").disabled = $("source").disabled = $("target").disabled = locked || !!result;
   $("flip").disabled = locked || !!result;
   $("format").disabled = locked || (!!result && ext()==="docx");
   document.querySelectorAll("input[name=mode]").forEach(e => e.disabled = locked);
@@ -163,7 +165,8 @@ async function start() {
   const body = textMode ? new Blob([$("original").value]) : file;
   if (!body || !body.size) return;
   const run = ++version;
-  const query = new URLSearchParams({ext:ext(),source:$("source").value,target:$("target").value,fixed:ext()==="docx" && output()==="pdf" ? 1:0});
+  const query = new URLSearchParams({ext:ext(),source:$("source").value,target:$("target").value,
+    domain:$("domainLabel").hidden ? "auto" : $("domain").value, fixed:ext()==="docx" && output()==="pdf" ? 1:0});
   notify(); working = true; render();
   try {
     const {id} = await (await api("start?"+query,{method:"POST",body})).json();
@@ -176,7 +179,8 @@ async function start() {
       if(state.status==="done"){
         result=state; working=false;
         $("summary").textContent = (file && !textMode ? file.name+" · " : "") + languages[state.source]+" → "+languages[state.target]+
-          (state.pivot?"（經英文轉譯）":"")+" · "+state.originals.length+" 段，可直接修改譯文";
+          (state.pivot?"（經英文轉譯）":"")+(state.domain==="refrigeration"?" · 冷凍空調術語":"")+
+          " · "+state.originals.length+" 段，可直接修改譯文";
         if(state.source === state.target) notify("偵測到原文與譯文語言相同。若結果不符預期，請重新翻譯並指定原文語言。");
         review(); render(); return;
       }
@@ -260,9 +264,11 @@ $("remove").onclick=()=>{file=null; formats(); reset();};
 $("original").oninput=()=>{ $("count").textContent=$("original").value.length.toLocaleString()+" / 20,000"; controls(); };
 $("original").onkeydown=e=>{if(e.ctrlKey && e.key==="Enter" && !$("action").disabled) start();};
 $("clearText").onclick=()=>{$("original").value=""; $("original").oninput(); $("original").focus();};
+$("source").onchange=$("target").onchange=controls;
 $("flip").onclick=()=>{
   const from=$("source").value, to=$("target").value;
   $("source").value=to; $("target").value=from==="auto" ? (to==="en"?"zh-TW":"en") : from;
+  controls();
 };
 $("action").onclick=()=>result?save():start();
 $("cancel").onclick=reset;

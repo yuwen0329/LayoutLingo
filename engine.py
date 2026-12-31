@@ -11,6 +11,7 @@ import sentencepiece
 from opencc import OpenCC
 
 from cjk_text import clean_cjk_text
+from terminology import resolve_domain, term_boundary, translate_terms
 
 MODEL_ROOT = Path(__file__).resolve().parent / "models"
 LANGUAGES = {"zh-TW":"繁體中文", "en":"英文", "ja":"日文", "ko":"韓文",
@@ -21,7 +22,9 @@ _HAN = re.compile(r"[\u3400-\u9fff]")
 _KANA = re.compile(r"[\u3040-\u30ff]")
 _HANGUL = re.compile(r"[\uac00-\ud7a3]")
 _LATIN = re.compile(r"[A-Za-zÀ-ÿ]")
-_PROTECTED = re.compile(r"(https?://[^\s<>]+|[\w.+-]+@[\w.-]+\.\w+|\r\n|[\r\n\t]|\{\{[^{}\n]+\}\}|\x0b| {3,})", re.I)
+_PROTECTED = re.compile(
+    r"(https?://[^\s<>]+|[\w.+-]+@[\w.-]+\.\w+|[\w.-]+\.(?:pdf|docx|xlsx|pptx|txt|csv|json|srt|vtt)\b"
+    r"|\r\n|[\r\n\t]|\{\{[^{}\n]+\}\}|\{\d+\}|\x0b| {3,})", re.I)
 _BOUNDARY = re.compile(r'(?<=[。！？])|(?<=[.!?])(?=\s+)')
 _NON_TEXT = re.compile(r"^(?:[A-Z0-9_-]{1,3}|[0-9]+(?:[.:,/-][0-9]+)*[%°a-zA-Z]*|[A-Z]+[-_][A-Z\d_-]+)$")
 
@@ -89,7 +92,7 @@ def _model(pair):
     return tok, engine
 
 
-def _chunks(text, limit=240):
+def _chunks(text, limit=240, *, keep_terms=False):
     # Split on punctuation and words. Bound length before tokenizer as well.
     for part in _BOUNDARY.split(text):
         while len(part) > limit:
@@ -97,6 +100,8 @@ def _chunks(text, limit=240):
             cut = max(near.rfind(ch) for ch in (" ", "，", "、", ",", "；", ";")) + 1
             if cut < limit // 2:
                 cut = limit
+            if keep_terms:
+                cut = term_boundary(part, cut)
             yield part[:cut]
             part = part[cut:]
         if part:
@@ -104,6 +109,8 @@ def _chunks(text, limit=240):
 
 
 def _step(pair, phrases, progress):
+    if not phrases:
+        return []
     with _models_lock:
         tok, engine = _model(pair)
     result = []
@@ -141,12 +148,17 @@ def _typography(s, target):
     return s
 
 
-def translate(texts, source, target, progress=lambda value: None):
+def translate(texts, source, target, progress=lambda value: None, *, domain="auto", details=None):
     if target not in LANGUAGES or (source != "auto" and source not in LANGUAGES):
         raise ValueError("請選擇支援的語言。")
     if source == "auto":
         source = detect(texts)
     progress(0)
+    selected = "general"
+    if source == "en" and target in _CHINESE:
+        selected = resolve_domain((_PROTECTED.sub(" ", t) for t in texts), domain)
+    if details is not None:
+        details["domain"] = selected
     path = route(source, target)
     if not path:
         if target in _CHINESE:
@@ -161,7 +173,7 @@ def translate(texts, source, target, progress=lambda value: None):
             if index % 2:
                 line.append(part)
                 continue
-            for piece in _chunks(part):
+            for piece in _chunks(part, keep_terms=selected == "refrigeration"):
                 raw = piece.strip()
                 if raw.casefold() in terms:
                     line.append(piece.replace(raw, terms[raw.casefold()], 1))
@@ -180,9 +192,20 @@ def translate(texts, source, target, progress=lambda value: None):
                 line.extend([piece[:len(piece)-len(piece.lstrip())], unique.setdefault(raw, len(unique)), piece[len(piece.rstrip()):]])
         lines.append(line)
     phrases = list(unique)
-    for index, pair in enumerate(path):
-        phrases = _step(pair, phrases, lambda fraction: progress((index + fraction) / len(path)))
-    phrases = [_typography(s, target) for s in phrases]
+    if selected == "refrigeration":
+        def step(batch, start, stop):
+            result = _step("en_zh", batch, lambda fraction: progress(start + (stop - start) * fraction))
+            # Localize the model's prose before inserting the approved Taiwanese
+            # terms. OpenCC otherwise rewrites e.g. load dispatch as scheduling.
+            return [_typography(s, target) for s in result] if target == "zh-TW" else result
+
+        phrases = translate_terms(phrases, step)
+        if target == "zh-CN":
+            phrases = [_typography(s, target) for s in phrases]
+    else:
+        for index, pair in enumerate(path):
+            phrases = _step(pair, phrases, lambda fraction: progress((index + fraction) / len(path)))
+        phrases = [_typography(s, target) for s in phrases]
     progress(1)
     output = ["".join(phrases[item] if isinstance(item, int) else item for item in line) for line in lines]
     if target in _CHINESE:
