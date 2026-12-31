@@ -1,0 +1,78 @@
+"""Manual end-to-end test with installed language packs, Chrome and Playwright."""
+from pathlib import Path
+import sys
+import threading
+
+
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+import app
+import pymupdf
+from playwright.sync_api import sync_playwright, expect
+
+def exercise():
+    artifacts = ROOT / "tmp" / "browser"
+    artifacts.mkdir(parents=True, exist_ok=True)
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(channel="chrome", headless=True)
+        ctx = browser.new_context(viewport={"width":1366,"height":880}, locale="zh-TW", accept_downloads=True)
+        page = ctx.new_page()
+        errors = []
+        page.on("dialog", lambda dialog: dialog.accept())
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.on("console", lambda m: print(m.type, m.text) if m.type == "error" else None)
+        page.set_default_timeout(45000)
+        page.goto(app.URL)
+        expect(page.locator("#health")).to_contain_text("本機已就緒")
+        page.screenshot(path=artifacts / "home.png",full_page=True)
+        page.set_viewport_size({"width":390,"height":844})
+        page.screenshot(path=artifacts / "mobile.png",full_page=True)
+        assert page.evaluate("document.documentElement.scrollWidth") <= 390
+        page.set_viewport_size({"width":1366,"height":880})
+        page.click("#sample")
+        page.click("#action")
+        expect(page.locator("#result")).to_be_visible()
+        page.screenshot(path=artifacts/"proof.png",full_page=True)
+        page.click("#preview")
+        expect(page.locator("#viewer")).to_be_visible()
+        page.wait_for_function("document.getElementById('proof').naturalWidth > 0")
+        page.screenshot(path=artifacts/"preview.png",full_page=True)
+        for mode in ("single","both"):
+            page.locator('[name=mode][value='+mode+']').check()
+            with page.expect_download() as d:
+                page.click("#action")
+            path = artifacts / d.value.suggested_filename
+            d.value.save_as(path)
+            with pymupdf.open(path) as doc:
+                assert len(doc)==1 and abs(doc[0].rect.width-(595 if mode=="single" else 1190))<1
+                text = doc[0].get_text()
+                assert "太陽能" in text and ("Solar energy report" in text) == (mode=="both")
+        page.click("#again")
+        page.click("#textTab")
+        page.fill("#original","The meeting starts at nine in the morning.\n\nThank you for your help.")
+        page.click("#action")
+        expect(page.locator("#result")).to_be_visible()
+        page.locator("#pairs textarea").first.fill("明早九點開會。")
+        with page.expect_download() as d:
+            page.click("#action")
+        content = d.value.path().read_text(encoding="utf-8")
+        assert "明早九點開會。" in content and "The meeting" in content
+        page.click("#again")
+        page.click("#docsTab")
+        page.click("#remove")
+        page.set_input_files("#picker", {"name":"bad.pdf","mimeType":"application/pdf","buffer":b"Bad file"})
+        page.click("#action")
+        expect(page.locator("#notice")).to_be_visible()
+        assert not errors, errors
+        ctx.close()
+        browser.close()
+        print("Browser smoke passed")
+
+if __name__ == "__main__":
+    with app.LocalServer(("127.0.0.1",app.PORT), app.Handler) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            exercise()
+        finally:
+            server.shutdown()

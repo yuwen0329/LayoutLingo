@@ -1,0 +1,22 @@
+{
+  "manifest_version": 3,
+  "name": "LayoutLingo",
+  "description": "在電腦上翻譯網頁、選取文字與影片文字字幕，可切換雙語對照或只看譯文。需啟動 LayoutLingo 主程式。",
+  "version": "1.0.0",
+  "permissions": ["activeTab", "scripting"],
+  "host_permissions": ["http://127.0.0.1/*"],
+  "background": { "service_worker": "worker.js" },
+  "action": {
+    "default_title": "LayoutLingo",
+    "default_popup": "popup.html"
+  },
+  "icons": {
+    "16": "icon16.png",
+    "32": "icon32.png",
+    "48": "icon48.png",
+    "128": "icon128.png"
+  },
+  "content_security_policy": {
+    "extension_pages": "default-src 'self'; connect-src http://127.0.0.1:17862; object-src 'none'; base-uri 'none'"
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "en_zh-TW": {
+    "Quantity": "數量",
+    "Qty": "數量",
+    "Unit price": "單價",
+    "Total": "合計",
+    "Subtotal": "小計",
+    "Invoice number": "發票號碼",
+    "Due date": "到期日",
+    "Page": "頁次",
+    "Table of contents": "目錄",
+    "Notes": "備註",
+    "Description": "說明",
+    "Date": "日期"
+  },
+  "en_zh-CN": {
+    "Quantity": "数量",
+    "Qty": "数量",
+    "Unit price": "单价",
+    "Total": "合计",
+    "Subtotal": "小计"
+  }
+}

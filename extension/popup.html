@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>LayoutLingo</title>
+    <link rel="stylesheet" href="popup.css">
+    <script src="popup.js" defer></script>
+  </head>
+  <body>
+    <header>
+      <img src="icon48.png" width="34" height="34" alt="">
+      <h1>Layout<span>Lingo</span></h1>
+      <a href="http://127.0.0.1:17862/" target="_blank" rel="noopener noreferrer">
+        文件翻譯
+        <svg viewBox="0 0 24 24"><path d="M6 18 18 6M6 6h12v12"/></svg>
+      </a>
+    </header>
+    <main>
+      <div class="languages">
+        <label>原文<select id="source"><option value="auto">自動偵測</option></select></label>
+        <svg viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6"/></svg>
+        <label>譯文<select id="target"></select></label>
+      </div>
+      <fieldset>
+        <legend>顯示方式</legend>
+        <label><input type="radio" name="mode" value="both" checked><span>雙語對照</span></label>
+        <label><input type="radio" name="mode" value="only"><span>只看譯文</span></label>
+      </fieldset>
+      <button type="button" id="page" class="primary">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3q-8 9 0 18 8-9 0-18Z"/></svg>
+        翻譯這個網頁
+      </button>
+      <div class="secondary">
+        <button type="button" id="selection">
+          <svg viewBox="0 0 24 24"><path d="M4 8V4h4m8 0h4v4M4 16v4h4m12-4v4h-4M8 9V8h8v1m-4-1v8m-2 0h4"/></svg>
+          選取文字
+        </button>
+        <button type="button" id="captions">
+          <svg viewBox="0 0 24 24"><rect x="2.5" y="4.5" width="19" height="15" rx="3"/><path d="M6 12h3m3 0h6M6 15.5h7m3 0h2"/></svg>
+          <span>影片字幕</span>
+        </button>
+      </div>
+      <section id="result" hidden>
+        <div><strong>選取文字</strong><button type="button" id="copy">複製譯文</button></div>
+        <div id="preview"><p id="original"></p><p id="translated"></p></div>
+      </section>
+      <footer>
+        <p id="status" role="status" aria-live="polite">由本機的 LayoutLingo 翻譯。</p>
+        <button id="restore" type="button" hidden>還原網頁</button>
+      </footer>
+    </main>
+  </body>
+</html>

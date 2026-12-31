@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light"><title>LayoutLingo ｜ 本機文件翻譯</title>
+<link rel="icon" href="/mark.svg"><link rel="stylesheet" href="/style.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+<symbol id="file" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6M8 12h8M8 16h6"/></symbol>
+<symbol id="text" viewBox="0 0 24 24"><path d="M4 7V4h16v3M12 4v16M8 20h8"/></symbol>
+<symbol id="help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="M9 9a3 3 0 1 1 4 2.8c-.7.2-1 .8-1 1.7M12 17h.01"/></symbol>
+<symbol id="lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 1 1 8 0v3M12 14v3"/></symbol>
+<symbol id="swap" viewBox="0 0 24 24"><path d="M3 8h17l-4-4M21 16H4l4 4"/></symbol>
+<symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6"/></symbol>
+<symbol id="upload" viewBox="0 0 24 24"><path d="M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4M12 16V3M7 8l5-5 5 5"/></symbol>
+<symbol id="download" viewBox="0 0 24 24"><path d="M4 16v4h16v-4M12 3v12m-5-5 5 5 5-5"/></symbol>
+<symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5V3H3v12h2"/></symbol>
+<symbol id="check" viewBox="0 0 24 24"><path d="m5 12 4 4 10-10"/></symbol>
+<symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+<symbol id="globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></symbol>
+<symbol id="sheet" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M10 9v12"/></symbol>
+<symbol id="layout" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M12 9v12"/></symbol>
+<symbol id="info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.5v.2"/></symbol>
+</svg>
+<header><div class="wrap top">
+<div class="brand"><img src="/mark.svg" alt="">LayoutLingo</div>
+<nav><button id="docsTab" class="active"><svg><use href="#file"/></svg>文件翻譯</button><button id="textTab"><svg><use href="#text"/></svg>文字翻譯</button></nav>
+<div class="tools"><button id="health" title="檢查本機語言包"><i></i><span>檢查中</span></button><button id="helpBtn" class="round" aria-label="使用說明"><svg><use href="#help"/></svg></button></div>
+</div></header>
+<main class="wrap">
+<div class="heading"><div><h1 id="heading">文件翻譯</h1><p id="sub">在本機翻譯文件，保留原有圖表與版面。</p></div>
+<button class="link" id="sample"><svg><use href="#file"/></svg>試用範例文件<svg><use href="#arrow"/></svg></button></div>
+<div id="notice" role="alert" hidden></div>
+<section class="workspace">
+<div class="panel inputPanel">
+<div id="drop">
+<input type="file" id="picker" hidden accept=".docx,.pdf,.pptx,.xlsx,.txt,.srt,.vtt">
+<button id="choose" class="dropArea"><img class="hero" alt="" src="/upload.svg">
+<strong>拖曳文件到這裡</strong><span class="muted">或從電腦選擇檔案</span>
+<span class="browse"><svg><use href="#upload"/></svg>選擇檔案</span></button>
+<div class="types"><span class="pdf">PDF</span><span class="word">DOCX</span><span class="ppt">PPTX</span><span class="xls">XLSX</span><span>TXT</span><span>SRT</span><span>VTT</span></div>
+<p class="limits">PDF 上限 100 MB，Office 文件 50 MB，文字與字幕 5 MB</p>
+</div>
+<div id="selected" hidden>
+<div class="row"><span class="file-icon"><svg><use href="#file"/></svg></span><div class="flex"><strong id="name"></strong><div id="size" class="muted"></div></div><button class="round" id="remove" aria-label="移除檔案"><svg><use href="#close"/></svg></button></div>
+<div id="fileStage"><img src="/upload.svg" alt=""><h2>文件已就緒</h2><p>確認翻譯設定後即可開始</p></div>
+</div>
+<div id="textInput" hidden><div class="row"><h2>輸入原文</h2><button class="link" id="clearText">清空</button></div><textarea id="original" maxlength="20000" placeholder="輸入或貼上要翻譯的文字…" spellcheck="false"></textarea><div class="row"><span class="muted">Ctrl + Enter 開始翻譯</span><span id="count">0 / 20,000</span></div></div>
+<div id="busy" hidden role="status"><div class="spinner"></div><h2 id="phase"></h2><progress max="100" value="0"></progress><p id="percent"></p><button class="link" id="cancel">取消翻譯</button></div>
+<div id="result" hidden>
+<div class="row"><h2>翻譯完成</h2><button id="again" class="link">重新翻譯</button></div>
+<div id="summary"></div>
+<div class="resultTools"><button id="review" class="active">逐段校對</button><button id="preview">版面預覽</button><button class="link" id="copyBtn"><svg><use href="#copy"/></svg>複製譯文</button></div>
+<div id="pairs"></div>
+<div id="viewer" hidden><div id="pageImage"><img id="proof" alt="PDF 實際輸出版面" title="點一下放大或縮小"></div>
+<div class="pager"><button id="before">上一頁</button><span id="position"></span><button id="zoom">放大</button><button id="after">下一頁</button></div></div>
+<div class="pager"><button id="prev">上一頁</button><span id="page"></span><button id="next">下一頁</button></div>
+</div>
+</div>
+<aside class="panel">
+<h2>翻譯設定</h2>
+<div class="language">
+<label>原文語言<select id="source"><option value="auto">自動偵測</option></select></label>
+<button id="flip" class="round" aria-label="交換語言" title="交換語言"><svg><use href="#swap"/></svg></button>
+<label>譯文語言<select id="target"></select></label>
+</div>
+<fieldset><legend>輸出內容</legend>
+<label class="choice"><input type="radio" name="mode" value="single" checked><span class="paper one"><b></b></span><span><b>僅譯文</b><small id="singleHelp">以譯文取代原文，保留原版面</small></span></label>
+<label class="choice"><input type="radio" name="mode" value="both"><span class="paper two"><b></b><b></b></span><span><b>原文＋譯文對照</b><small id="bothHelp">將原文與譯文放在同一份檔案</small></span></label>
+</fieldset>
+<label id="formatLabel" hidden>輸出格式<select id="format"></select></label>
+<div id="hint"><svg><use href="#layout"/></svg><span id="hintText">依原檔格式輸出，原始檔案不會被覆寫。</span></div>
+<button id="action" class="primary" disabled><span>開始翻譯</span><svg><use href="#arrow"/></svg></button>
+</aside>
+</section>
+<footer><span><svg><use href="#lock"/></svg>文件僅在本機處理，不上傳雲端</span><button class="link" id="guide">支援格式與排版說明<svg><use href="#help"/></svg></button></footer>
+</main>
+<dialog id="help"><div class="row"><h2>關於 LayoutLingo</h2><button aria-label="關閉" class="round" id="closeHelp"><svg><use href="#close"/></svg></button></div>
+<p id="packs"></p><p>下載好語言包後，翻譯使用這台電腦的 CPU，不需要 API 金鑰或付費額度。部分語言組合會透過英文轉譯。短句或專有名詞請先校對。</p>
+<h3>如何維持排版？</h3><dl>
+<dt>PDF</dt><dd>需有可選取的文字。沿用原頁圖表與文字區域，雙語版左原文、右譯文。空間不足時會縮小字級，過長內容以編號移至附頁。掃描影像內的文字不會翻譯。</dd>
+<dt>Word</dt><dd>可編輯模式保留樣式與表格，雙語版在原文之後另起新頁。若頁碼或圖片位置很重要，請選固定版面 PDF，需有本機桌面版 Word。</dd>
+<dt>簡報與試算表</dt><dd>簡報按投影片成對排列，Excel 依工作表配對。保留原結構，文字太長時仍可能換行或超出欄寬，請在 Office 開啟檢查。</dd>
+<dt>文字及字幕</dt><dd>純文字可輸出 TXT、Word 或 PDF。字幕沿用原時間碼，雙語時譯文接在原文下方。</dd>
+</dl><h3>如何關閉？</h3><p>關閉啟動程式的黑色視窗即可停止本機服務。請先下載完成的檔案，閒置一小時後工作會自動清除。</p>
+</dialog>
+</body></html>

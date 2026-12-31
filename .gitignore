@@ -1,0 +1,17 @@
+.venv/
+__pycache__/
+*.py[cod]
+models/
+tmp/
+output/
+.env
+.env.*
+*.log
+*.tmp
+*.lnk
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+node_modules/
+test-results/
