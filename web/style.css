@@ -387,6 +387,16 @@ fieldset,legend {
   line-height: 1.6;
   overflow-wrap: anywhere;
 }
+#outputWait {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 8px;
+}
+#stopOutput {
+  flex-shrink: 0;
+}
 #formatLabel {
   margin-top: 18px;
 }

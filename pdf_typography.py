@@ -45,34 +45,46 @@ def fixed_notation(block):
 
 def wrap(text, font, width, indent=0):
     """Widths in em units. Keep closing marks off the next line and opening marks off its end."""
+    yield from wrap_measured(measure_paragraphs(text, font), width, indent)
+
+
+def measure_paragraphs(text, font):
     for paragraph in text.expandtabs(4).split("\n"):
-        if not paragraph:
-            yield ""
-            continue
-        widths = font.char_lengths(paragraph, fontsize=1)
-        start = 0
-        while start < len(paragraph):
-            available = width - (indent if start == 0 else 0)
-            end, last, used = start, start, 0
-            while end < len(paragraph) and used + widths[end] <= available + 1e-5:
-                char = paragraph[end]
-                used += widths[end]
-                end += 1
-                following = paragraph[end:end + 1]
-                if (char not in NO_END and following not in NO_START and
-                        (char.isspace() or char in "-/" or ord(char) >= 0x2E80 or
-                         (following and ord(following) >= 0x2E80))):
-                    last = end
-            if end < len(paragraph):
-                if last > start:
-                    end = last
-                elif end > start + 1 and (paragraph[end] in NO_START or paragraph[end-1] in NO_END):
-                    end -= 1
-            end = max(start + 1, end)
-            yield paragraph[start:end].rstrip()
-            start = end
-            while start < len(paragraph) and paragraph[start].isspace():
-                start += 1
+        yield paragraph, font.char_lengths(paragraph, fontsize=1) if paragraph else ()
+
+
+def wrap_measured(paragraphs, width, indent=0):
+    for paragraph, widths in paragraphs:
+        yield from _wrap_paragraph(paragraph, widths, width, indent)
+
+
+def _wrap_paragraph(paragraph, widths, width, indent):
+    if not paragraph:
+        yield ""
+        return
+    start = 0
+    while start < len(paragraph):
+        available = width - (indent if start == 0 else 0)
+        end, last, used = start, start, 0
+        while end < len(paragraph) and used + widths[end] <= available + 1e-5:
+            char = paragraph[end]
+            used += widths[end]
+            end += 1
+            following = paragraph[end:end + 1]
+            if (char not in NO_END and following not in NO_START and
+                    (char.isspace() or char in "-/" or ord(char) >= 0x2E80 or
+                     (following and ord(following) >= 0x2E80))):
+                last = end
+        if end < len(paragraph):
+            if last > start:
+                end = last
+            elif end > start + 1 and (paragraph[end] in NO_START or paragraph[end-1] in NO_END):
+                end -= 1
+        end = max(start + 1, end)
+        yield paragraph[start:end].rstrip()
+        start = end
+        while start < len(paragraph) and paragraph[start].isspace():
+            start += 1
 
 
 @dataclass
@@ -131,7 +143,8 @@ def _compose(run, font):
     width = median(full) - x0
     top, bottom = first.box.y0, run[-1][0].box.y1
     height = bottom - top
-    paragraphs = _paragraphs(run)
+    paragraphs = [(tuple(measure_paragraphs(text, font)), indent)
+                  for text, indent in _paragraphs(run)]
     best = None
     # Limit variation in type size. Shorter Chinese can use the space lost to
     # the removed English line breaks, while retaining normal leading.
@@ -141,7 +154,7 @@ def _compose(run, font):
             continue
         rows = []
         for i, (para, indent) in enumerate(paragraphs):
-            for j, value in enumerate(wrap(para, font, width / size, indent / size)):
+            for j, value in enumerate(wrap_measured(para, width / size, indent / size)):
                 rows.append((value, indent if j == 0 else 0, i))
         if not rows:
             return None

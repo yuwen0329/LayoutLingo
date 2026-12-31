@@ -35,6 +35,17 @@ class FormatTests(unittest.TestCase):
                          ["  數量 ","https://example.com","123.45"])
         self.assertEqual("".join(engine._chunks("A"*900)), "A"*900)
 
+    def test_preview_download_reuses_only_matching_pdf(self):
+        document = Document.read("txt", b"Annual report")
+        job = app.Job(document=document, translations=["年度報告"], status="done")
+        with patch.object(document, "export", wraps=document.export) as render:
+            preview = job.export("pdf", {"0": "年度報告"}, True, True)
+            self.assertIs(job.export("pdf", {"0": "年度報告"}, True, False), preview)
+            self.assertEqual(render.call_count, 1)
+            self.assertNotEqual(job.export("pdf", {"0": "年度報告"}, False, False), preview)
+            self.assertNotEqual(job.export("pdf", {"0": "修訂報告"}, True, False), preview)
+            self.assertEqual(render.call_count, 3)
+
     @unittest.skipUnless(install_models.complete(), "Install language packs to run inference tests")
     def test_actual_model_offline(self):
         with patch("socket.socket.connect", side_effect=AssertionError("unexpected network connection")):

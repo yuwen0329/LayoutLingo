@@ -36,6 +36,13 @@ QUICK = threading.BoundedSemaphore(2)
 JOBS = {}
 
 
+@dataclass(frozen=True)
+class PdfPreview:
+    bilingual: bool
+    edits: dict[str, str]
+    data: bytes
+
+
 @dataclass
 class Job:
     status: str = "queued"
@@ -44,7 +51,8 @@ class Job:
     source: str = ""
     target: str = ""
     document: Document | None = None
-    preview: bytes = b""
+    preview: PdfPreview | None = None
+    output_lock: threading.Lock = field(default_factory=threading.Lock)
     translations: list = field(default_factory=list)
     details: dict = field(default_factory=dict)
     cancelled: threading.Event = field(default_factory=threading.Event)
@@ -87,6 +95,29 @@ class Job:
                        domain=self.details.get("domain", "general"),
                        evidence=self.details.get("evidence", []), fields=self.details.get("fields", []))
         return out
+
+    def export(self, fmt, edits, bilingual, is_preview):
+        if not self.output_lock.acquire(blocking=False):
+            raise ValueError("這份文件的匯出仍在處理中，請稍後再試。")
+        try:
+            cached = self.preview
+            if fmt == "pdf" and cached and cached.bilingual == bilingual and cached.edits == edits:
+                return cached.data
+            lines = self.translations.copy()
+            for key, value in edits.items():
+                if (not key.isascii() or not key.isdigit() or len(key) > 5 or int(key) >= len(lines)
+                        or not isinstance(value, str) or not value.strip() or len(value) > 80000):
+                    raise ValueError("請確認每段都有譯文，且段落長度低於 8 萬字。")
+                if self.document.ext in ("srt", "vtt") and ("\n" in value or "\r" in value):
+                    raise ValueError("字幕修改請勿插入換行。")
+                lines[int(key)] = value
+            data = self.document.export(lines, bilingual, fmt)
+            if is_preview:
+                self.preview = PdfPreview(bilingual, edits.copy(), data)
+            return data
+        finally:
+            self.touched = time.monotonic()
+            self.output_lock.release()
 
 
 def cleanup():
@@ -205,9 +236,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.send({"ok":True})
         if path == "/api/page":
             job = lookup(params.get("id"))
-            if not job.preview:
+            preview = job.preview
+            if not preview:
                 raise ValueError("請重新產生版面預覽。")
-            png, pages, extra = preview_page(job.preview, int(params.get("index", 0)),
+            png, pages, extra = preview_page(preview.data, int(params.get("index", 0)),
                                              job.document.data if job.document.ext == "pdf" else None)
             return self.send(png, "image/png", headers={"X-Pages":pages, "X-Extra":extra})
         if path == "/api/export":
@@ -216,18 +248,11 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("請先完成翻譯。")
             obj = self.json_body(18 << 20)
             fmt, edits = obj.get("format", job.document.ext), obj.get("edits", {})
-            if not isinstance(edits, dict):
+            if not isinstance(fmt, str) or not isinstance(edits, dict):
                 raise ValueError("修改內容格式不正確。")
-            lines = job.translations[:]
-            for k, v in edits.items():
-                if not k.isdigit() or int(k) >= len(lines) or not isinstance(v, str) or not v.strip() or len(v) > 80000:
-                    raise ValueError("請確認每段都有譯文，且段落長度低於 8 萬字。")
-                if job.document.ext in ("srt", "vtt") and ("\n" in v or "\r" in v):
-                    raise ValueError("字幕修改請勿插入換行。")
-                lines[int(k)] = v
-            result = job.document.export(lines, obj.get("bilingual") is True, fmt)
-            if fmt == "pdf" and obj.get("preview") is True:
-                job.preview = result
+            is_preview = fmt == "pdf" and obj.get("preview") is True
+            result = job.export(fmt, edits, obj.get("bilingual") is True, is_preview)
+            if is_preview:
                 return self.send({"ok":True})
             return self.send(result, MIME.get(fmt, "application/octet-stream"))
         return self.send({"error":"找不到此操作。"}, status=404)

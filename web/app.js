@@ -10,6 +10,8 @@ let textMode = false, file = null, job = "", result = null, working = false, exp
 let domains = {};
 let edits = {}, page = 0, version = 0, previewURL = "", previewing = false;
 let pdfIndex = 0, pageCount = 0, lastTouch = 0;
+let outputRequest = null;
+const outputTimeout = 180000;
 function touch() {
   if(job && result && Date.now()-lastTouch > 120000){
     lastTouch=Date.now();
@@ -79,7 +81,8 @@ function controls() {
   $("format").disabled = locked || (!!result && ext()==="docx");
   document.querySelectorAll("input[name=mode]").forEach(e => e.disabled = locked);
   $("action").disabled = locked || !ready;
-  $("action").querySelector("span").textContent = working ? "翻譯中…" : exporting ? "正在產生檔案…" : result ? "下載 " + type.toUpperCase() : "開始翻譯";
+  $("action").querySelector("span").textContent = working ? "翻譯中…" : result ? "下載 " + type.toUpperCase() : "開始翻譯";
+  show("outputWait", exporting);
   $("action").querySelector("use").setAttribute("href", result ? "#download" : "#arrow");
   $("singleHelp").textContent = type==="txt" ? "只保留翻譯後的文字" : "以譯文取代原文，保留原版面";
   const info = {
@@ -102,6 +105,8 @@ function controls() {
   show("sample", !textMode && !result && !working);
   $("prev").disabled = locked || page===0;
   $("next").disabled = locked || !result || (page+1)*pageSize>=result.originals.length;
+  $("before").disabled = locked || pdfIndex===0;
+  $("after").disabled = locked || pdfIndex+1>=pageCount;
 }
 function render() {
   const editing = !working && !result;
@@ -210,9 +215,10 @@ async function start() {
     reset(); notify(e.message);
   }
 }
-async function previewPage(index) {
-  const res=await api("page?id="+job+"&index="+index, {method:"POST"});
+async function previewPage(index, signal) {
+  const res=await api("page?id="+job+"&index="+index, {method:"POST",signal});
   const blob=await res.blob();
+  signal.throwIfAborted();
   if (previewURL) URL.revokeObjectURL(previewURL);
   previewURL=URL.createObjectURL(blob);
   $("proof").src=previewURL;
@@ -220,40 +226,62 @@ async function previewPage(index) {
   pageCount=Number(res.headers.get("X-Pages"));
   const extra=Number(res.headers.get("X-Extra"));
   if(extra) notify("部分譯文超出原文字框，已在文件末尾增加 "+extra+" 頁延伸譯文，請查看編號。");
-  $("before").disabled=index===0;
-  $("after").disabled=index+1>=pageCount;
   $("position").textContent=(index+1)+" / "+pageCount;
   $("pageImage").scrollTo(0,0);
 }
-async function turnPage(index){
-  if (exporting) return;
-  exporting=true; controls();
-  try {await previewPage(index);} catch(e){notify(e.message);}
-  finally {exporting=false;controls();}
-}
-async function save(preview=false) {
+
+async function runOutput(message, task) {
   if(exporting || !result) return;
-  notify(); exporting=true; controls();
-  $("pairs").inert=true;
+  const controller = new AbortController();
+  outputRequest = controller;
+  const timer = setTimeout(() => controller.abort(new Error(
+    "匯出未在 3 分鐘內回應。譯文和修改已保留，請稍後重試。"
+  )), outputTimeout);
+  notify();
+  exporting = true;
+  $("outputStatus").textContent = message;
+  $("pairs").inert = true;
+  controls();
   try {
+    await task(controller.signal);
+  } catch (error) {
+    notify(controller.signal.aborted ? controller.signal.reason.message : error.message);
+  } finally {
+    clearTimeout(timer);
+    outputRequest = null;
+    exporting = false;
+    $("pairs").inert = false;
+    controls();
+  }
+}
+
+function turnPage(index) {
+  return runOutput("正在讀取預覽頁面…", signal => previewPage(index, signal));
+}
+
+function save(preview=false) {
+  return runOutput(preview ? "正在準備版面預覽…" : "正在產生檔案…", async signal => {
     if (preview) clearPreview();
-    const res = await api("export?id="+job,{method:"POST",body:JSON.stringify({format:output(),bilingual:both(),edits,preview})});
+    const res = await api("export?id="+job,{
+      method:"POST", body:JSON.stringify({format:output(),bilingual:both(),edits,preview}), signal
+    });
     if(preview){
-      await previewPage(0);
+      await previewPage(0, signal);
       previewing=true;
       show("viewer",true); show("pairs",false);
       document.querySelector("#result > .pager").hidden=true;
       $("review").classList.remove("active"); $("preview").classList.add("active");
     } else {
-      const url=URL.createObjectURL(await res.blob());
+      const blob = await res.blob();
+      signal.throwIfAborted();
+      const url=URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href=url;
       link.download=(textMode?"LayoutLingo":file.name.replace(/\.[^.]+$/,""))+"_"+result.target+(both()?"_雙語對照":"_僅譯文")+"."+output();
       document.body.append(link); link.click(); link.remove();
       setTimeout(()=>URL.revokeObjectURL(url),60000);
     }
-  } catch(e) {notify(e.message);}
-  finally {exporting=false; $("pairs").inert=false; controls();}
+  });
 }
 $("docsTab").onclick=()=>switchTo(false);
 $("textTab").onclick=()=>switchTo(true);
@@ -287,6 +315,7 @@ $("flip").onclick=()=>{
   controls();
 };
 $("action").onclick=()=>result?save():start();
+$("stopOutput").onclick=()=>outputRequest?.abort(new Error("已停止等待，譯文和修改已保留。"));
 $("cancel").onclick=reset;
 $("again").onclick=()=>{
   if(Object.keys(edits).length && !confirm("重新翻譯會清除手動修改的內容。確定繼續？"))return;

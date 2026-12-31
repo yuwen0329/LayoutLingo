@@ -12,7 +12,7 @@ from threading import RLock
 
 import pymupdf as pdf
 
-from pdf_typography import compose_columns, fixed_notation, wrap as _wrap
+from pdf_typography import compose_columns, fixed_notation, measure_paragraphs, wrap as _wrap, wrap_measured
 
 
 # MuPDF does not support concurrent use from request-handler threads.
@@ -212,12 +212,15 @@ def _fit(text, font, width, height, preferred):
         return [text], preferred
     minimum = min(6, preferred * 0.75)
     largest = min(preferred, height / 1.1)
+    if largest <= 0 or largest < minimum - 0.001:
+        return None
+    paragraphs = tuple(measure_paragraphs(text, font))
     for index in range(13):
         size = largest - (largest - minimum) * index / 12
         if size <= 0 or size < minimum - 0.001:
             break
         lines = []
-        for line in _wrap(text, font, width / size):
+        for line in wrap_measured(paragraphs, width / size):
             lines.append(line)
             if (len(lines) * 1.18 - 0.08) * size > height + 0.01:
                 break

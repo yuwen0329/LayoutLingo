@@ -95,6 +95,27 @@ def exercise():
         expect(page.locator("#result")).to_be_visible()
         expect(page.locator("#domainNote")).to_contain_text("一般翻譯")
         page.locator("#pairs textarea").first.fill("明早九點開會。")
+        # Hold the local export response to exercise both recovery paths.
+        failed = lambda route: None
+        page.route("**/api/export?*", failed)
+        page.click("#action")
+        expect(page.locator("#outputStatus")).to_contain_text("正在產生檔案")
+        page.click("#stopOutput")
+        expect(page.locator("#notice")).to_contain_text("已停止等待")
+        expect(page.locator("#action")).to_be_enabled()
+        expect(page.locator("#pairs textarea").first).to_have_value("明早九點開會。")
+        page.evaluate("""() => {
+          const timer = window.setTimeout;
+          window.setTimeout = (fn, ms, ...args) => {
+            if (ms !== 180000) return timer(fn, ms, ...args);
+            window.setTimeout = timer;
+            return timer(fn, 80, ...args);
+          };
+        }""")
+        page.click("#action")
+        expect(page.locator("#notice")).to_contain_text("未在 3 分鐘內回應")
+        expect(page.locator("#action")).to_be_enabled()
+        page.unroute("**/api/export?*", failed)
         with page.expect_download() as d:
             page.click("#action")
         content = d.value.path().read_text(encoding="utf-8")
